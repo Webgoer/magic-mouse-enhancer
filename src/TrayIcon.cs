@@ -19,12 +19,12 @@ namespace MagicMouseEnhancer {
             _controller = controller;
 
             _menu = new ContextMenuStrip();
-            _status = new ToolStripMenuItem("No Magic Mouse detected");
+            _status = new ToolStripMenuItem("Magic Mouse не найдена");
             _status.Enabled = false;
-            _toggle = new ToolStripMenuItem("Enabled", null, delegate { ToggleEnabled(); });
+            _toggle = new ToolStripMenuItem("Включено", null, delegate { ToggleEnabled(); });
             _toggle.Checked = controller.Settings.Enabled;
-            ToolStripMenuItem settingsItem = new ToolStripMenuItem("Settings…", null, delegate { ShowSettings(); });
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit", null, delegate { ExitApp(); });
+            ToolStripMenuItem settingsItem = new ToolStripMenuItem("Настройки…", null, delegate { ShowSettings(); });
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Выход", null, delegate { ExitApp(); });
             _menu.Items.Add(_status);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(_toggle);
@@ -64,12 +64,13 @@ namespace MagicMouseEnhancer {
                 string status = _controller.StatusText;
                 _status.Text = status;
                 _toggle.Checked = _controller.Settings.Enabled;
-                _icon.Text = "Magic Mouse Enhancer — " + status;
+                string tip = "Magic Mouse Enhancer — " + status;
+                _icon.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;   // Windows limit: 63 chars
 
-                bool connected = status.StartsWith("Connected");
+                bool connected = _controller.IsConnected;
                 if (connected && !_wasConnected) {
                     _icon.ShowBalloonTip(3000, "Magic Mouse Enhancer",
-                        "Apple Magic Mouse connected — scrolling and gestures are active.",
+                        "Apple Magic Mouse подключена — прокрутка и жесты работают.",
                         ToolTipIcon.Info);
                 }
                 _wasConnected = connected;
@@ -78,8 +79,8 @@ namespace MagicMouseEnhancer {
 
         void OnBatteryAlert(int pct) {
             try {
-                _icon.ShowBalloonTip(8000, "Magic Mouse Enhancer — low battery",
-                    "Apple Magic Mouse battery is at " + pct + "%. Please charge it (connect the USB cable).",
+                _icon.ShowBalloonTip(8000, "Magic Mouse Enhancer — низкий заряд",
+                    "Заряд Apple Magic Mouse: " + pct + "%. Подключите кабель для зарядки.",
                     ToolTipIcon.Warning);
             } catch { }
         }

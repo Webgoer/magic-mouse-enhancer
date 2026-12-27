@@ -17,7 +17,7 @@ namespace MagicMouseEnhancer.Hid {
 
         public static string DeviceName(ushort productId) {
             switch (productId) {
-                case PID_MAGICMOUSE1: return "Apple Magic Mouse (1st gen)";
+                case PID_MAGICMOUSE1: return "Apple Magic Mouse (1-е поколение)";
                 case PID_MAGICMOUSE2: return "Apple Magic Mouse 2";
                 case PID_MAGICMOUSE2_USBC: return "Apple Magic Mouse 2 (USB-C)";
                 default: return "Apple Magic Mouse";

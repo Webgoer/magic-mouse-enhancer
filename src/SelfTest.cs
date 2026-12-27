@@ -98,6 +98,21 @@ namespace MagicMouseEnhancer {
             Run("Tap-to-click: moving finger does not click", TestTapToClickMove);
             Run("Two-finger tap = middle click", TestTwoFingerMiddle);
             Run("Actions: virtual desktop + browser nav", TestNewActions);
+            Run("Smooth scroll: one notch glides out exactly", TestSmoothSingleNotch);
+            Run("Smooth scroll: slow notches stay 1:1", TestSmoothSlowIsPrecise);
+            Run("Momentum: fast flick accelerates and glides", TestMomentumFlick);
+            Run("Momentum: off keeps flick 1:1", TestMomentumOff);
+            Run("Smooth scroll: reversing direction stops glide", TestSmoothReverse);
+            Run("Smooth scroll: cancel (click) stops glide", TestSmoothCancel);
+            Run("Smooth scroll: horizontal axis independent", TestSmoothHorizontal);
+            Run("Pointer settings readable", TestPointerSettingsRead);
+            Run("Cursor boost: 100% leaves moves unchanged", TestBoostOff);
+            Run("Cursor boost: 150% scales slow 1px moves smoothly", TestBoostSlow);
+            Run("Cursor boost: reversal is not delayed", TestBoostReverse);
+            Run("Alt swipe: fires once per movement", TestAltSwipeOnce);
+            Run("Alt swipe: up and down directions", TestAltSwipeDirections);
+            Run("Alt swipe: single notch and jitter do nothing", TestAltSwipeSmall);
+            Run("Alt swipe: tail after releasing Alt is swallowed", TestAltSwipeTail);
 
             string summary = string.Format("PASS: {0}   FAIL: {1}", _lines.Count - 1 - _failures, _failures);
             _lines.Add("RESULT: " + summary);
@@ -382,7 +397,8 @@ namespace MagicMouseEnhancer {
             s.HorizontalScroll = false;
             s.SmoothScroll = true;
             s.WindowsScrollPassthrough = true;
-            s.SwipeLeft = GestureAction.Home;
+            s.AltSwipe = false;
+            s.SwipeLeft = GestureAction.BrowserForward;
             s.SwipeRight = GestureAction.End;
             s.SwipeUp = GestureAction.None;
             s.SwipeDown = GestureAction.PageDown;
@@ -393,7 +409,7 @@ namespace MagicMouseEnhancer {
             string p = Check(t.Enabled == false && t.NaturalScroll && t.Sensitivity == 9 && !t.HorizontalScroll &&
                              t.SmoothScroll && t.WindowsScrollPassthrough && t.AutoStart,
                 "boolean/numeric round-trip failed: sens=" + t.Sensitivity + " natural=" + t.NaturalScroll)
-            ?? Check(t.SwipeLeft == GestureAction.Home && t.SwipeRight == GestureAction.End &&
+            ?? Check(!t.AltSwipe && t.SwipeLeft == GestureAction.BrowserForward && t.SwipeRight == GestureAction.End &&
                      t.SwipeUp == GestureAction.None && t.SwipeDown == GestureAction.PageDown,
                 "action round-trip failed: " + t.SwipeLeft + "," + t.SwipeRight + "," + t.SwipeUp + "," + t.SwipeDown);
 
@@ -692,7 +708,7 @@ namespace MagicMouseEnhancer {
 
         static string TestNewActions() {
             // new bindable actions must exist and have names
-            return Check(GestureActionNames.Name(GestureAction.DesktopLeft).ToLowerInvariant().Contains("virtual desktop"),
+            return Check(GestureActionNames.Name(GestureAction.DesktopLeft).ToLowerInvariant().Contains("рабочий стол"),
                 "DesktopLeft missing name: '" + GestureActionNames.Name(GestureAction.DesktopLeft) + "'")
             ?? Check(GestureActionNames.Name(GestureAction.BrowserBack).Length > 0, "BrowserBack missing name")
             ?? Check(ArrayContains(GestureActionNames.All, GestureAction.DesktopRight), "DesktopRight not in All list");
@@ -751,6 +767,169 @@ namespace MagicMouseEnhancer {
             TwoFingerTap(e, t, t + 80);           // tap 1
             TwoFingerTap(e, t + 900, t + 980);    // tap 2 too late (> 320 ms gap)
             return Check(sink.Zooms.Count == 0, "slow double-tap should not zoom");
+        }
+
+        // ------------------------------------------------- smooth scroll / momentum
+
+        // Play the animator out frame by frame; returns totals, frame count and
+        // the duration until it settled.
+        static void PlayOut(ScrollAnimator a, out int totalY, out int totalX, out int frames, out int maxStep) {
+            totalY = 0; totalX = 0; frames = 0; maxStep = 0;
+            int dy, dx;
+            while (frames < 2000) {
+                bool active = a.Step(ScrollAnimator.FrameMs, out dy, out dx);
+                totalY += dy; totalX += dx;
+                maxStep = Math.Max(maxStep, Math.Max(Math.Abs(dy), Math.Abs(dx)));
+                frames++;
+                if (!active) break;
+            }
+        }
+
+        static string TestSmoothSingleNotch() {
+            ScrollAnimator a = new ScrollAnimator();
+            a.Add(false, -120, 1000, true);
+            int ty, tx, frames, maxStep;
+            PlayOut(a, out ty, out tx, out frames, out maxStep);
+            return Check(ty == -120, "one notch should play out to exactly -120, got " + ty)
+                ?? Check(tx == 0, "vertical notch leaked into horizontal: " + tx)
+                ?? Check(frames >= 4, "a notch should be spread over several frames, got " + frames)
+                ?? Check(maxStep < 120, "a notch should not be emitted in one jump (max step " + maxStep + ")")
+                ?? Check(frames * ScrollAnimator.FrameMs <= 400, "single notch took too long: " + (frames * ScrollAnimator.FrameMs) + " ms");
+        }
+
+        static string TestSmoothSlowIsPrecise() {
+            ScrollAnimator a = new ScrollAnimator();
+            long t = 1000;
+            for (int i = 0; i < 4; i++) a.Add(false, 120, t += 200, true);   // deliberate, slow
+            int ty, tx, frames, maxStep;
+            PlayOut(a, out ty, out tx, out frames, out maxStep);
+            return Check(ty == 480, "slow scrolling must stay 1:1 (expected 480, got " + ty + ")");
+        }
+
+        static string TestMomentumFlick() {
+            ScrollAnimator slow = new ScrollAnimator();
+            ScrollAnimator fast = new ScrollAnimator();
+            long t = 1000;
+            for (int i = 0; i < 6; i++) fast.Add(false, 120, t += 15, true);   // quick flick
+            int ty, tx, framesFast, maxStep;
+            PlayOut(fast, out ty, out tx, out framesFast, out maxStep);
+            slow.Add(false, 720, 1000, true);
+            int sy, sx, framesSlow, m2;
+            PlayOut(slow, out sy, out sx, out framesSlow, out m2);
+            return Check(ty > 720, "a flick should scroll further than its notches (720), got " + ty)
+                ?? Check(ty <= 720 * 2.3, "flick acceleration out of range: " + ty)
+                ?? Check(framesFast > framesSlow, "a flick should glide longer (" + framesFast + " vs " + framesSlow + " frames)");
+        }
+
+        static string TestMomentumOff() {
+            ScrollAnimator a = new ScrollAnimator();
+            long t = 1000;
+            for (int i = 0; i < 6; i++) a.Add(false, 120, t += 15, false);
+            int ty, tx, frames, maxStep;
+            PlayOut(a, out ty, out tx, out frames, out maxStep);
+            return Check(ty == 720, "momentum off must not accelerate (expected 720, got " + ty + ")");
+        }
+
+        static string TestSmoothReverse() {
+            ScrollAnimator a = new ScrollAnimator();
+            long t = 1000;
+            for (int i = 0; i < 6; i++) a.Add(false, 120, t += 15, true);
+            int dy, dx;
+            a.Step(ScrollAnimator.FrameMs, out dy, out dx);          // glide has started
+            a.Add(false, -120, t += 15, true);                        // finger goes the other way
+            int ty, tx, frames, maxStep;
+            PlayOut(a, out ty, out tx, out frames, out maxStep);
+            return Check(ty == -120, "after reversing only the new notch should play (expected -120, got " + ty + ")");
+        }
+
+        static string TestSmoothCancel() {
+            ScrollAnimator a = new ScrollAnimator();
+            long t = 1000;
+            for (int i = 0; i < 6; i++) a.Add(false, 120, t += 15, true);
+            int dy, dx;
+            a.Step(ScrollAnimator.FrameMs, out dy, out dx);
+            a.Cancel();
+            bool active = a.Step(ScrollAnimator.FrameMs, out dy, out dx);
+            return Check(!active && dy == 0 && !a.IsActive, "cancel should stop the glide immediately");
+        }
+
+        static string TestSmoothHorizontal() {
+            ScrollAnimator a = new ScrollAnimator();
+            a.Add(true, 240, 1000, true);
+            a.Add(false, -120, 1000, true);
+            int ty, tx, frames, maxStep;
+            PlayOut(a, out ty, out tx, out frames, out maxStep);
+            return Check(tx == 240 && ty == -120, "axes mixed up: x=" + tx + " y=" + ty);
+        }
+
+        static string TestPointerSettingsRead() {
+            int speed = PointerSettings.GetSpeed();   // read only — never changed by the self-test
+            return Check(speed >= PointerSettings.MinSpeed && speed <= PointerSettings.MaxSpeed,
+                "pointer speed out of range: " + speed);
+        }
+
+        static string TestBoostOff() {
+            CursorBooster b = new CursorBooster();
+            int mx, my;
+            b.Apply(7, -3, CursorBooster.FactorFromPercent(100), out mx, out my);
+            return Check(mx == 7 && my == -3, "100% changed the move to " + mx + "," + my);
+        }
+
+        static string TestBoostSlow() {
+            CursorBooster b = new CursorBooster();
+            double f = CursorBooster.FactorFromPercent(150);
+            int total = 0, mx, my;
+            for (int i = 0; i < 10; i++) { b.Apply(1, 0, f, out mx, out my); total += mx; }
+            b.Apply(20, 0, f, out mx, out my);
+            return Check(total == 15, "ten 1px moves at 150% should give 15px, got " + total)
+                ?? Check(mx == 30, "a 20px move at 150% should give 30px, got " + mx);
+        }
+
+        static string TestAltSwipeOnce() {
+            AltSwipeDetector d = new AltSwipeDetector();
+            long t = 1000; int fired = 0;
+            for (int i = 0; i < 12; i++) if (d.OnWheel(-120, t += 15) != 0) fired++;
+            int first = fired;
+            t += 400;                                   // finger lifted, second swipe
+            for (int i = 0; i < 5; i++) if (d.OnWheel(-120, t += 15) != 0) fired++;
+            return Check(first == 1 && fired == 2, "expected 1 then 2 gestures, got " + first + " then " + fired);
+        }
+
+        static string TestAltSwipeDirections() {
+            AltSwipeDetector d = new AltSwipeDetector();
+            d.OnWheel(120, 1000);
+            int up = d.OnWheel(120, 1015);
+            d.OnWheel(-120, 2000);
+            int down = d.OnWheel(-120, 2015);
+            return Check(up == 1 && down == -1, "directions wrong: " + up + "," + down);
+        }
+
+        static string TestAltSwipeSmall() {
+            AltSwipeDetector d = new AltSwipeDetector();
+            int a = d.OnWheel(120, 1000);
+            int b = d.OnWheel(-120, 1050);
+            int c = d.OnWheel(120, 1100);
+            int e = d.OnWheel(120, 1900);               // new movement, travel starts from zero
+            return Check(a == 0 && b == 0 && c == 0 && e == 0, "small movement fired a gesture");
+        }
+
+        static string TestAltSwipeTail() {
+            AltSwipeDetector d = new AltSwipeDetector();
+            bool idle = d.IsTail(900);
+            d.OnWheel(-120, 1000);
+            d.OnWheel(-120, 1015);
+            return Check(!idle, "nothing fired yet, scrolling must pass")
+                ?? Check(d.IsTail(1030) && d.IsTail(1045), "rest of the swipe should be swallowed")
+                ?? Check(!d.IsTail(1400), "scrolling after a pause must pass");
+        }
+
+        static string TestBoostReverse() {
+            CursorBooster b = new CursorBooster();
+            double f = CursorBooster.FactorFromPercent(150);
+            int mx, my;
+            b.Apply(1, 0, f, out mx, out my);          // leaves 0.5 px carried to the right
+            b.Apply(-1, 0, f, out mx, out my);         // reversing must not be eaten by it
+            return Check(mx == -1, "reversal should move at once (got " + mx + ")");
         }
     }
 }

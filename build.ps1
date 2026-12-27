@@ -35,6 +35,7 @@ foreach ($f in (Get-ChildItem (Join-Path $root "src") -Filter *.cs | Sort-Object
 $outExe = Join-Path $outDir "MagicMouseEnhancer.exe"
 $args = @(
     "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+",
+    "/codepage:65001",
     "/win32icon:`"$icon`"",
     "/out:`"$outExe`""
 ) + $refArgs + $srcFiles

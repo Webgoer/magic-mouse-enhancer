@@ -23,21 +23,26 @@ namespace MagicMouseEnhancer {
         volatile bool _disposed;
         bool _loggedInitialScan;
         bool _driverMode;
+        ushort _driverPid;   // model behind the Apple driver, from its device path
 
         public Settings Settings { get; private set; }
         public string StatusText {
             get {
                 lock (_lock) {
                     if (_readers.Count > 0) {
-                        return "Connected: " + MagicMouse.DeviceName(_readers[0].Pid) + " — gestures active (raw HID)";
+                        return "Подключена по USB: " + MagicMouse.DeviceName(_readers[0].Pid) + " — все жесты работают";
                     }
                     if (_driverMode) {
-                        return "Connected (Apple driver): " + MagicMouse.DeviceName(MagicMouse.PID_MAGICMOUSE2)
-                            + " — swipe gestures active";
+                        return "Подключена по Bluetooth: " + MagicMouse.DeviceName(_driverPid);
                     }
-                    return "No Magic Mouse detected — pair it in Bluetooth settings";
+                    return "Magic Mouse не найдена — подключите её в настройках Bluetooth";
                 }
             }
+        }
+
+        /// <summary>True when a Magic Mouse is in use (raw HID or Apple driver).</summary>
+        public bool IsConnected {
+            get { lock (_lock) return _readers.Count > 0 || _driverMode; }
         }
 
         /// <summary>Raised on a worker thread whenever connection state changes.</summary>
@@ -62,7 +67,7 @@ namespace MagicMouseEnhancer {
                 lock (_lock) {
                     ushort vid = 0, pid = 0;
                     if (_readers.Count > 0) { vid = 0x05AC; pid = _readers[0].Pid; }
-                    else if (_driverMode) { vid = 0x004C; pid = MagicMouse.PID_MAGICMOUSE2; }
+                    else if (_driverMode) { vid = _driverPid == MagicMouse.PID_MAGICMOUSE1 ? MagicMouse.VENDOR_APPLE : MagicMouse.VENDOR_APPLE_BT; pid = _driverPid; }
                     else return;
                     int pct = BatteryMonitor.ReadBatteryPct(vid, pid);
                     _lastBatteryPct = pct;
@@ -126,7 +131,7 @@ namespace MagicMouseEnhancer {
                 bool driverMode = false;
                 if (_readers.Count == 0) {
                     foreach (string path in paths) {
-                        if (IsMagicMousePath(path)) { sawMagicMouse = true; break; }
+                        if (IsMagicMousePath(path)) { sawMagicMouse = true; _driverPid = PidFromPath(path); break; }
                     }
                     if (sawMagicMouse) driverMode = true;
                 }
@@ -160,6 +165,23 @@ namespace MagicMouseEnhancer {
                    || p.IndexOf("030d", StringComparison.Ordinal) >= 0
                    || p.IndexOf("029f", StringComparison.Ordinal) >= 0;
             return apple && mm;
+        }
+
+        static ushort PidFromPath(string path) {
+            string p = path.ToLowerInvariant();
+            if (p.IndexOf("030d", StringComparison.Ordinal) >= 0) return MagicMouse.PID_MAGICMOUSE1;
+            if (p.IndexOf("029f", StringComparison.Ordinal) >= 0) return MagicMouse.PID_MAGICMOUSE2_USBC;
+            return MagicMouse.PID_MAGICMOUSE2;
+        }
+
+        /// <summary>True if the mouse present is the 1st generation: it runs on AA
+        /// batteries and has no data cable, so USB-only features cannot apply.</summary>
+        public static bool IsFirstGenPresent() {
+            try {
+                foreach (string path in HidApi.EnumerateHidDevicePaths())
+                    if (IsMagicMousePath(path)) return PidFromPath(path) == MagicMouse.PID_MAGICMOUSE1;
+            } catch { }
+            return false;
         }
 
         static bool TryReadAttributes(string path, out ushort vid, out ushort pid) {

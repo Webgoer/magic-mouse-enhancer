@@ -49,6 +49,7 @@ namespace MagicMouseEnhancer.Core {
         const uint MOUSEEVENTF_WHEEL = 0x0800;
         const uint MOUSEEVENTF_HWHEEL = 0x01000;
         const uint KEYEVENTF_KEYUP = 0x0002;
+        const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
 
         const ushort VK_LMENU = 0xA4;
         const ushort VK_LCONTROL = 0xA2;
@@ -79,6 +80,42 @@ namespace MagicMouseEnhancer.Core {
                 i.mi.dwExtraInfo = MouseHook.MagicMarker;
                 SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT)));
             }
+        }
+
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int vk);
+
+        const ushort VK_RMENU = 0xA5;
+        const ushort VK_CONTROL = 0x11;
+        const ushort VK_MASK = 0xE8;   // unassigned key: keeps a lone Alt press from opening menus
+
+        static bool IsDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+        /// <summary>Alt held on its own (Ctrl+Alt / AltGr is something else).</summary>
+        public static bool IsAltHeld() {
+            return (IsDown(VK_LMENU) || IsDown(VK_RMENU)) && !IsDown(VK_CONTROL);
+        }
+
+        /// <summary>Run a gesture action while the user is holding Alt: lift Alt
+        /// first (otherwise Win+Tab would arrive as Alt+Win+Tab), then put it
+        /// back so the keyboard state matches the finger on the key.</summary>
+        public static void SendGestureActionWithoutAlt(GestureAction action) {
+            bool l = IsDown(VK_LMENU), r = IsDown(VK_RMENU);
+            KeyCombo(new ushort[] { VK_MASK });
+            if (l) SendKey(VK_LMENU, true);
+            if (r) SendKey(VK_RMENU, true);
+            SendGestureAction(action);
+            if (l) SendKey(VK_LMENU, false);
+            if (r) SendKey(VK_RMENU, false);
+            if (l || r) KeyCombo(new ushort[] { VK_MASK });
+        }
+
+        static void SendKey(ushort vk, bool up) {
+            INPUT i = new INPUT();
+            i.type = INPUT_KEYBOARD;
+            i.ki.wVk = vk;
+            i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_RMENU ? KEYEVENTF_EXTENDEDKEY : 0);
+            SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT)));
         }
 
         public static void SendGestureAction(GestureAction action) {

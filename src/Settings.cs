@@ -26,8 +26,11 @@ namespace MagicMouseEnhancer.Core {
         public bool RightClickZone = false;          // click on right third of surface = right click (USB mode)
         public bool BatteryAlerts = true;            // low-battery tray alerts
         public int BatteryAlertLevel = 15;           // % threshold for the low-battery alert
-        public bool SmoothScroll = false;            // 60-unit wheel granularity
+        public bool SmoothScroll = true;             // animated scrolling (driver mode) / 60-unit steps (USB)
+        public bool Momentum = true;                 // macOS-style acceleration + glide after a flick
+        public int CursorBoost = 100;                // % extra pointer speed beyond Windows' max (100 = off)
         public bool WindowsScrollPassthrough = false;// let Windows' own driver scroll
+        public bool AltSwipe = true;                 // driver mode: Alt + vertical swipe = SwipeUp / SwipeDown
         public GestureAction SwipeLeft = GestureAction.Back;
         public GestureAction SwipeRight = GestureAction.Forward;
         public GestureAction SwipeUp = GestureAction.TaskView;
@@ -71,8 +74,11 @@ namespace MagicMouseEnhancer.Core {
                     RightClickZone = ReadBool(k, "RightClickZone", false);
                     BatteryAlerts = ReadBool(k, "BatteryAlerts", true);
                     BatteryAlertLevel = Clamp(ReadInt(k, "BatteryAlertLevel", 15), 5, 50);
-                    SmoothScroll = ReadBool(k, "SmoothScroll", false);
+                    SmoothScroll = ReadBool(k, "SmoothScroll", true);
+                    Momentum = ReadBool(k, "Momentum", true);
+                    CursorBoost = Clamp(ReadInt(k, "CursorBoost", 100), CursorBooster.MinPercent, CursorBooster.MaxPercent);
                     WindowsScrollPassthrough = ReadBool(k, "WindowsScrollPassthrough", false);
+                    AltSwipe = ReadBool(k, "AltSwipe", true);
                     SwipeLeft = ReadAction(k, "SwipeLeft", GestureAction.Back);
                     SwipeRight = ReadAction(k, "SwipeRight", GestureAction.Forward);
                     SwipeUp = ReadAction(k, "SwipeUp", GestureAction.TaskView);
@@ -99,7 +105,10 @@ namespace MagicMouseEnhancer.Core {
                     k.SetValue("BatteryAlerts", BatteryAlerts ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("BatteryAlertLevel", BatteryAlertLevel, RegistryValueKind.DWord);
                     k.SetValue("SmoothScroll", SmoothScroll ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("Momentum", Momentum ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("CursorBoost", CursorBoost, RegistryValueKind.DWord);
                     k.SetValue("WindowsScrollPassthrough", WindowsScrollPassthrough ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("AltSwipe", AltSwipe ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("SwipeLeft", (int)SwipeLeft, RegistryValueKind.DWord);
                     k.SetValue("SwipeRight", (int)SwipeRight, RegistryValueKind.DWord);
                     k.SetValue("SwipeUp", (int)SwipeUp, RegistryValueKind.DWord);
@@ -137,7 +146,7 @@ namespace MagicMouseEnhancer.Core {
 
         static GestureAction ReadAction(RegistryKey k, string name, GestureAction def) {
             int v = ReadInt(k, name, (int)def);
-            if (v < 0 || v > (int)GestureAction.End) return def;
+            if (v < 0 || v > (int)GestureAction.BrowserForward) return def;
             return (GestureAction)v;
         }
 

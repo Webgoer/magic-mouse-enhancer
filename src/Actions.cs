@@ -19,19 +19,19 @@ namespace MagicMouseEnhancer.Core {
     public static class GestureActionNames {
         public static string Name(GestureAction a) {
             switch (a) {
-                case GestureAction.None: return "None";
-                case GestureAction.Back: return "Back (Alt+Left)";
-                case GestureAction.Forward: return "Forward (Alt+Right)";
-                case GestureAction.TaskView: return "Task view (Win+Tab)";
-                case GestureAction.ShowDesktop: return "Show desktop (Win+D)";
-                case GestureAction.PageUp: return "Page up";
-                case GestureAction.PageDown: return "Page down";
-                case GestureAction.Home: return "Home";
-                case GestureAction.End: return "End";
-                case GestureAction.DesktopLeft: return "Virtual desktop: left (Ctrl+Win+←)";
-                case GestureAction.DesktopRight: return "Virtual desktop: right (Ctrl+Win+→)";
-                case GestureAction.BrowserBack: return "Browser back (mouse 4th button)";
-                case GestureAction.BrowserForward: return "Browser forward (mouse 5th button)";
+                case GestureAction.None: return "Ничего";
+                case GestureAction.Back: return "Назад (Alt+←)";
+                case GestureAction.Forward: return "Вперёд (Alt+→)";
+                case GestureAction.TaskView: return "Представление задач (Win+Tab)";
+                case GestureAction.ShowDesktop: return "Показать рабочий стол (Win+D)";
+                case GestureAction.PageUp: return "Страница вверх (PgUp)";
+                case GestureAction.PageDown: return "Страница вниз (PgDn)";
+                case GestureAction.Home: return "В начало (Home)";
+                case GestureAction.End: return "В конец (End)";
+                case GestureAction.DesktopLeft: return "Рабочий стол слева (Ctrl+Win+←)";
+                case GestureAction.DesktopRight: return "Рабочий стол справа (Ctrl+Win+→)";
+                case GestureAction.BrowserBack: return "Назад в браузере (4-я кнопка мыши)";
+                case GestureAction.BrowserForward: return "Вперёд в браузере (5-я кнопка мыши)";
                 default: return a.ToString();
             }
         }

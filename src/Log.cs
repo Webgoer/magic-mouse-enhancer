@@ -11,9 +11,14 @@ namespace MagicMouseEnhancer {
 
         public static void Init() {
             try {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MagicMouseEnhancer");
+                // MME_LOG_DIR lets development builds log somewhere other than
+                // the installed copy's folder.
+                string dir = Environment.GetEnvironmentVariable("MME_LOG_DIR");
+                if (string.IsNullOrEmpty(dir)) {
+                    dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "MagicMouseEnhancer");
+                }
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 _logPath = Path.Combine(dir, "log.txt");
             } catch { _logPath = "log.txt"; }

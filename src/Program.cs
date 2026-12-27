@@ -21,7 +21,7 @@ namespace MagicMouseEnhancer {
             bool createdNew;
             using (Mutex mutex = new Mutex(true, "MagicMouseEnhancer.SingleInstance", out createdNew)) {
                 if (!createdNew) {
-                    MessageBox.Show("Magic Mouse Enhancer is already running — look for its icon in the system tray.",
+                    MessageBox.Show("Magic Mouse Enhancer уже запущен — его значок в трее, рядом с часами.",
                         "Magic Mouse Enhancer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return 0;
                 }

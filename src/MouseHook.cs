@@ -51,6 +51,10 @@ namespace MagicMouseEnhancer {
         [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
         static extern IntPtr GetModuleHandle(string lpModuleName);
 
+        [DllImport("user32.dll")]
+        static extern uint MsgWaitForMultipleObjects(uint nCount, IntPtr[] pHandles, bool bWaitAll,
+                                                     uint dwMilliseconds, uint dwWakeMask);
+
         [StructLayout(LayoutKind.Sequential)]
         public struct MSG {
             public IntPtr hwnd;
@@ -66,8 +70,17 @@ namespace MagicMouseEnhancer {
         const int WM_MOUSEHWHEEL = 0x020E;
         const int WM_LBUTTONDOWN = 0x0201;
         const int WM_LBUTTONUP = 0x0202;
+        const int WM_RBUTTONDOWN = 0x0204;
+        const int WM_MBUTTONDOWN = 0x0207;
         const uint PM_REMOVE = 0x0001;
-        const int PumpSleepMs = 20;   // timer granularity for burst finalize
+        const uint QS_ALLINPUT = 0x04FF;
+        // The hook thread must never sleep blindly: Windows delivers every mouse
+        // event (including cursor movement) to a WH_MOUSE_LL hook through this
+        // thread's message queue and waits for it, so a Sleep() here delays the
+        // cursor. We block in MsgWaitForMultipleObjects instead, which wakes the
+        // moment a hook call arrives; the timeout only drives burst finalization.
+        const uint BurstPollMs = 10;  // while a horizontal burst is being held
+        const uint IdlePollMs = 100;  // otherwise (just to notice Stop())
 
         /// <summary>Marker placed in dwExtraInfo of events this app injects, so
         /// the hook never processes its own output (no feedback loop).</summary>
@@ -75,6 +88,7 @@ namespace MagicMouseEnhancer {
 
         readonly EventGestureEngine _engine;
         readonly ClickTapDetector _tapDetector;
+        readonly SmoothScrollDriver _smooth = new SmoothScrollDriver();
         readonly object _stateLock = new object();
         LowLevelMouseProc _proc;
         IntPtr _hook = IntPtr.Zero;
@@ -99,9 +113,12 @@ namespace MagicMouseEnhancer {
             lock (_stateLock) {
                 if (_thread != null) return;
                 _running = true;
+                _smooth.Start();
                 _proc = new LowLevelMouseProc(HookCallback);
                 _thread = new Thread(Pump);
                 _thread.IsBackground = true;
+                _thread.Priority = ThreadPriority.AboveNormal;   // every mouse event passes through here
+                _thread.Name = "MouseHook";
                 _thread.Start();
             }
         }
@@ -123,9 +140,12 @@ namespace MagicMouseEnhancer {
                 List<int> rel;
                 bool smartZoom;
                 _engine.Flush(out act, out rel, out smartZoom);
-                if (rel != null && rel.Count > 0) EmitDeltas(rel);
+                if (rel != null && rel.Count > 0) {
+                    foreach (int d in rel) NativeInput.SendWheel(0, d);   // the animator is stopping too
+                }
                 if (smartZoom) EmitZoom();
                 else if (act != GestureAction.None) EmitGesture(act);
+                _smooth.Stop();
             }
         }
 
@@ -138,6 +158,12 @@ namespace MagicMouseEnhancer {
             }
             Log.Info("MouseHook installed (WH_MOUSE_LL), pumping events");
             while (_running) {
+                // Dispatch everything queued (this is where hook callbacks run).
+                MSG msg;
+                while (PeekMessage(out msg, IntPtr.Zero, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(ref msg);
+                    DispatchMessage(ref msg);
+                }
                 DrainPending();
 
                 // Timer-driven burst finalization: a swipe ends with NO trailing
@@ -148,18 +174,15 @@ namespace MagicMouseEnhancer {
                     List<int> rel;
                     bool smartZoom;
                     if (_engine.CheckTimeout(out act, out rel, out smartZoom)) {
-                        if (rel != null && rel.Count > 0) Queue(() => EmitDeltas(rel));
-                        if (smartZoom) Queue(() => EmitZoom());
-                        else if (act != GestureAction.None) Queue(() => EmitGesture(act));
+                        if (rel != null && rel.Count > 0) EmitDeltas(rel);
+                        if (smartZoom) EmitZoom();
+                        else if (act != GestureAction.None) EmitGesture(act);
                     }
                 }
 
-                MSG msg;
-                while (PeekMessage(out msg, IntPtr.Zero, 0, 0, PM_REMOVE)) {
-                    TranslateMessage(ref msg);
-                    DispatchMessage(ref msg);
-                }
-                Thread.Sleep(PumpSleepMs);
+                // Block until a hook call / message arrives or the poll interval ends.
+                MsgWaitForMultipleObjects(0, null, false,
+                    _engine.HasPendingBurst ? BurstPollMs : IdlePollMs, QS_ALLINPUT);
             }
             if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
         }
@@ -175,9 +198,65 @@ namespace MagicMouseEnhancer {
             }
         }
 
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+
+        const int WM_MOUSEMOVE = 0x0200;
+        const uint LLMHF_INJECTED = 0x01;
+        readonly CursorBooster _booster = new CursorBooster();
+        readonly AltSwipeDetector _altSwipe = new AltSwipeDetector();
+
+        /// <summary>Cursor boost: replace the move Windows is about to make with
+        /// a scaled one. Returns true if the event was handled (swallow it).</summary>
+        bool BoostMove(IntPtr lParam) {
+            double factor = CursorBooster.FactorFromPercent(_engine.Settings.CursorBoost);
+            if (factor <= 1.0 || !_engine.Settings.Enabled) return false;
+            MSLLHOOKSTRUCT hs = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+            if ((hs.flags & LLMHF_INJECTED) != 0) return false;                         // remote desktop, other tools
+            if ((hs.dwExtraInfo.ToInt64() & 0xFFFFFF00L) == 0xFF515700L) return false;  // touch / pen
+            POINT cur;
+            if (!GetCursorPos(out cur)) return false;
+            int dx = hs.ptX - cur.X, dy = hs.ptY - cur.Y;
+            if (dx == 0 && dy == 0) return false;
+            int mx, my;
+            _booster.Apply(dx, dy, factor, out mx, out my);
+            SetCursorPos(cur.X + mx, cur.Y + my);   // Windows clamps to the screen / clip rect
+            return true;
+        }
+
+        /// <summary>Alt + vertical swipe. Returns true if the event was handled
+        /// (swallow it).</summary>
+        bool AltSwipe(bool vertical, int delta) {
+            Settings s = _engine.Settings;
+            if (!s.Enabled || !s.AltSwipe) return false;
+            if (s.SwipeUp == GestureAction.None && s.SwipeDown == GestureAction.None) return false;
+            long now = Environment.TickCount & 0x7FFFFFFF;
+            if (!vertical) return _altSwipe.IsMoving(now);
+            if (!NativeInput.IsAltHeld()) return _altSwipe.IsTail(now);
+            _smooth.Cancel();
+            int dir = _altSwipe.OnWheel(delta, now);
+            if (dir != 0) {
+                GestureAction act = dir > 0 ? s.SwipeUp : s.SwipeDown;
+                if (act != GestureAction.None) Queue(() => EmitAltGesture(act));
+            }
+            return true;
+        }
+
+        void EmitAltGesture(GestureAction action) {
+            Log.Info("Gesture (Alt + swipe): " + GestureActionNames.Name(action));
+            NativeInput.SendGestureActionWithoutAlt(action);
+        }
+
         IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
             if (nCode >= 0 && _enabled) {
                 int msg = wParam.ToInt32();
+                if (msg == WM_MOUSEMOVE) {
+                    if (BoostMove(lParam)) return (IntPtr)1;
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
+                }
+                // A click stops any scroll glide, like touching a trackpad.
+                if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN) _smooth.Cancel();
                 if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
                     bool zoom;
                     bool swallow = _tapDetector.OnButton(msg == WM_LBUTTONDOWN, out zoom);
@@ -190,13 +269,19 @@ namespace MagicMouseEnhancer {
                     // ignore our own injections
                     if (hs.dwExtraInfo != MagicMarker) {
                         int delta = (short)((hs.mouseData >> 16) & 0xFFFF);
+                        if (AltSwipe(msg == WM_MOUSEWHEEL, delta)) return (IntPtr)1;
                         if (msg == WM_MOUSEWHEEL) {
                             int scaled = _engine.HandleWheel(delta);
                             if (scaled == 0) return (IntPtr)1;            // swallow
+                            if (SmoothActive()) {
+                                // replace the coarse notch with an animated glide
+                                _smooth.Add(false, scaled, _engine.Settings.Momentum);
+                                return (IntPtr)1;
+                            }
                             if (scaled != delta) {
                                 // rewrite the delta in place, then pass through
                                 uint newData = unchecked((uint)((ushort)scaled << 16));
-                                hs.mouseData = (int)((hs.mouseData & 0xFFFF) | newData);
+                                hs.mouseData = (int)(((uint)hs.mouseData & 0xFFFFu) | newData);
                                 Marshal.StructureToPtr(hs, lParam, true);
                             }
                         } else {
@@ -226,8 +311,18 @@ namespace MagicMouseEnhancer {
             lock (_pending) _pending.Enqueue(a);
         }
 
+        bool SmoothActive() {
+            Settings s = _engine.Settings;
+            return s.Enabled && s.SmoothScroll && !s.WindowsScrollPassthrough;
+        }
+
+        // Horizontal scroll released by the burst classifier.
         void EmitDeltas(List<int> deltas) {
-            foreach (int d in deltas) NativeInput.SendWheel(0, d);
+            bool smooth = SmoothActive();
+            foreach (int d in deltas) {
+                if (smooth) _smooth.Add(true, d, _engine.Settings.Momentum);
+                else NativeInput.SendWheel(0, d);
+            }
         }
 
         void EmitZoom() {

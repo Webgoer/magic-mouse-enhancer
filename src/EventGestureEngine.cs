@@ -69,6 +69,12 @@ namespace MagicMouseEnhancer {
         // Test hook: a non-zero value overrides Environment.TickCount.
         public void SetClock(long ms) { _fakeClock = ms; }
 
+        /// <summary>True while a horizontal burst is being held for
+        /// classification (the hook thread then polls more often).</summary>
+        public bool HasPendingBurst {
+            get { lock (_sync) return _cand; }
+        }
+
         long NowMs() {
             if (_fakeClock != 0) return _fakeClock;
             return Environment.TickCount & 0x7FFFFFFF;
